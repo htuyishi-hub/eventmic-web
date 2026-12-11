@@ -142,6 +142,8 @@ export class LiveKitTransport {
   async lowerHand() {
     if (this.room?.localParticipant) await this.room.localParticipant.setAttributes({ hand: '' });
     this.socketClient.send('lower_hand', {});
+    this.audioMeter.stop();
+    this.emit('localMicLevel', 0);
     await this.sessionManager.disconnect();
     this.setSelfState('listening');
   }
@@ -235,6 +237,7 @@ export class LiveKitTransport {
 
   async disconnect() {
     this.audioMeter.stop();
+    this.emit('localMicLevel', 0);
     this.socketClient.disconnect();
     await this.sessionManager.disconnect();
     this.setConnectionState('disconnected');
