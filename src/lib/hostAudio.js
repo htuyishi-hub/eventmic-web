@@ -28,6 +28,7 @@ export class HostAudioEngine {
     this.activeDeviceLabel = 'Default Audio Output';
     this.listeners = new Map();
     this.multiOutputBusDest = null;
+    this.paReferenceAec = null;
     this.multiOutput = new MultiOutputManager({
       onChange: (outs) => this.emit('outputs_change', outs),
       onMissing: (out) => this.emit('output_missing', out)
@@ -49,7 +50,14 @@ export class HostAudioEngine {
     if (this.ctx) return this.ctx;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) throw new Error('Web Audio API not supported');
-    this.ctx = new AudioCtx();
+    // Request the 48 kHz clock required by the AEC3 worklet. Browsers may
+    // reject the requested rate; retain the normal engine fallback and let
+    // enablePaReferenceAec() explain why AEC3 cannot run on that device.
+    try {
+      this.ctx = new AudioCtx({ sampleRate: 48000 });
+    } catch {
+      this.ctx = new AudioCtx();
+    }
     this.ctx.onstatechange = () => this.emit('stateChange', this.ctx.state);
     if (typeof document !== 'undefined') {
       this.chromeWorkaroundAudio = document.createElement('audio');
@@ -63,7 +71,14 @@ export class HostAudioEngine {
       highPass: this.highPassConfig, gate: this.gateConfig, limiterEnabled: this.limiterEnabled,
       volume: this.volume, isMuted: this.isMuted, routing: this.routingConfig
     });
-    this.sourceManager = new SourceChainManager(this.ctx, this.g.volumeGain);
+    this.sourceManager = new SourceChainManager(this.ctx, this.g.volumeGain, {
+      referenceNode: this.g.muteGain,
+      highPass: this.highPassConfig,
+      gate: this.gateConfig,
+      limiterEnabled: this.limiterEnabled,
+      onAecStats: (stats) => this.emit('aec_stats', stats),
+      onAecError: (error) => this.emit('aec_error', error)
+    });
     if (typeof this.ctx.createMediaStreamDestination === 'function') {
       this.multiOutputBusDest = this.ctx.createMediaStreamDestination();
       this.g.muteGain.connect(this.multiOutputBusDest);
@@ -89,8 +104,36 @@ export class HostAudioEngine {
     if (this.sourceNode) { try { this.sourceNode.disconnect(); } catch {} }
     this.sourceNode = this.ctx.createMediaStreamSource(stream);
     this.sourceNode.connect(this.g.inputAnalyser);
-    this.sourceNode.connect(this.g.highPassFilter);
+    // SourceChainManager is the single audible path. Connecting this stream to
+    // both the legacy graph and the role chain would double the PA signal and
+    // would leave an uncancelled copy outside the AEC stage.
     this.sourceManager.attach(role, stream);
+  }
+
+  async enablePaReferenceAec() {
+    this.ensureContext();
+    if (this.paReferenceAec) return true;
+    if (this.multiOutput.getOutputs().length > 0) {
+      throw new Error('PA-reference AEC3 prototype supports the primary PA output only. Disable configured multi-outputs first.');
+    }
+    const { PaReferenceAec } = await import('./aec/PaReferenceAec.js');
+    const engine = await PaReferenceAec.create(this.ctx, {
+      onStats: (stats) => this.emit('aec_stats', stats),
+      onError: (error) => this.emit('aec_error', error)
+    });
+    this.paReferenceAec = engine;
+    this.sourceManager.setPaReferenceAec(engine);
+    this.emit('aec_state', { enabled: true, sampleRate: this.ctx.sampleRate });
+    return true;
+  }
+
+  disablePaReferenceAec() {
+    if (!this.paReferenceAec) return false;
+    this.sourceManager?.setPaReferenceAec(null);
+    this.paReferenceAec.dispose();
+    this.paReferenceAec = null;
+    this.emit('aec_state', { enabled: false });
+    return true;
   }
 
   duckStage(duck, factor = 0.3) { this.sourceManager?.duckStage(duck, factor); }
@@ -123,6 +166,7 @@ export class HostAudioEngine {
 
   setHighPass({ enabled, hz }) {
     this.highPassConfig = { enabled: Boolean(enabled), hz: Number(hz) || 80 };
+    this.sourceManager?.setHighPass(this.highPassConfig);
     if (this.g?.highPassFilter && this.ctx) {
       this.g.highPassFilter.type = this.highPassConfig.enabled ? 'highpass' : 'allpass';
       if (this.highPassConfig.enabled) {
@@ -137,10 +181,12 @@ export class HostAudioEngine {
       thresholdDb: thresholdDb !== undefined ? Number(thresholdDb) : this.gateConfig.thresholdDb,
       releaseMs: releaseMs !== undefined ? Number(releaseMs) : this.gateConfig.releaseMs
     };
+    this.sourceManager?.setGate(this.gateConfig);
   }
 
   setLimiter(enabled) {
     this.limiterEnabled = Boolean(enabled);
+    this.sourceManager?.setLimiter(this.limiterEnabled);
     if (this.g?.limiterNode && this.ctx) {
       this.g.limiterNode.threshold.setValueAtTime(this.limiterEnabled ? -3 : 0, this.ctx.currentTime);
       this.g.limiterNode.ratio.setValueAtTime(this.limiterEnabled ? 20 : 1, this.ctx.currentTime);
@@ -198,19 +244,28 @@ export class HostAudioEngine {
   }
 
   getOutputs() { return this.multiOutput.getOutputs(); }
-  addOutput(cfg) { if (this.ctx) this.ensureContext(); return this.multiOutput.addOutput(cfg); }
+  addOutput(cfg) {
+    if (this.paReferenceAec) throw new Error('Disable PA-reference AEC3 before adding a multi-output PA route.');
+    if (this.ctx) this.ensureContext();
+    return this.multiOutput.addOutput(cfg);
+  }
   removeOutput(id) { return this.multiOutput.removeOutput(id); }
   updateOutput(id, patch) { return this.multiOutput.updateOutput(id, patch); }
   muteAllOutputs() { return this.multiOutput.muteAllOutputs(); }
   playOutputTestTone(id, targetDb, capDb) { return this.multiOutput.playTestTone(id, targetDb, capDb); }
   exportOutputsPreset() { return this.multiOutput.exportPresetJson(); }
-  importOutputsPreset(json) { return this.multiOutput.importPresetJson(json); }
+  importOutputsPreset(json) {
+    if (this.paReferenceAec) throw new Error('Disable PA-reference AEC3 before importing multi-output PA routes.');
+    return this.multiOutput.importPresetJson(json);
+  }
   setMissingOutputBehaviour(b) { return this.multiOutput.setMissingBehaviour(b); }
   getMissingOutputBehaviour() { return this.multiOutput.missingBehaviour; }
 
   dispose() {
     this._unsubDeviceChange?.();
     this.attachStream(null);
+    this.paReferenceAec?.dispose();
+    this.paReferenceAec = null;
     this.multiOutput.dispose();
     this.sourceManager?.dispose();
     this.chromeWorkaroundAudio?.remove();
