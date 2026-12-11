@@ -66,6 +66,9 @@ export class HostAudioEngine {
     });
     this.sourceManager = new SourceChainManager(this.ctx, this.g.volumeGain, {
       referenceNode: this.g.muteGain,
+      highPass: this.highPassConfig,
+      gate: this.gateConfig,
+      limiterEnabled: this.limiterEnabled,
       onAecStats: (stats) => this.emit('aec_stats', stats),
       onAecError: (error) => this.emit('aec_error', error)
     });
@@ -156,6 +159,7 @@ export class HostAudioEngine {
 
   setHighPass({ enabled, hz }) {
     this.highPassConfig = { enabled: Boolean(enabled), hz: Number(hz) || 80 };
+    this.sourceManager?.setHighPass(this.highPassConfig);
     if (this.g?.highPassFilter && this.ctx) {
       this.g.highPassFilter.type = this.highPassConfig.enabled ? 'highpass' : 'allpass';
       if (this.highPassConfig.enabled) {
@@ -170,10 +174,12 @@ export class HostAudioEngine {
       thresholdDb: thresholdDb !== undefined ? Number(thresholdDb) : this.gateConfig.thresholdDb,
       releaseMs: releaseMs !== undefined ? Number(releaseMs) : this.gateConfig.releaseMs
     };
+    this.sourceManager?.setGate(this.gateConfig);
   }
 
   setLimiter(enabled) {
     this.limiterEnabled = Boolean(enabled);
+    this.sourceManager?.setLimiter(this.limiterEnabled);
     if (this.g?.limiterNode && this.ctx) {
       this.g.limiterNode.threshold.setValueAtTime(this.limiterEnabled ? -3 : 0, this.ctx.currentTime);
       this.g.limiterNode.ratio.setValueAtTime(this.limiterEnabled ? 20 : 1, this.ctx.currentTime);
@@ -241,7 +247,10 @@ export class HostAudioEngine {
   muteAllOutputs() { return this.multiOutput.muteAllOutputs(); }
   playOutputTestTone(id, targetDb, capDb) { return this.multiOutput.playTestTone(id, targetDb, capDb); }
   exportOutputsPreset() { return this.multiOutput.exportPresetJson(); }
-  importOutputsPreset(json) { return this.multiOutput.importPresetJson(json); }
+  importOutputsPreset(json) {
+    if (this.paReferenceAec) throw new Error('Disable PA-reference AEC3 before importing multi-output PA routes.');
+    return this.multiOutput.importPresetJson(json);
+  }
   setMissingOutputBehaviour(b) { return this.multiOutput.setMissingBehaviour(b); }
   getMissingOutputBehaviour() { return this.multiOutput.missingBehaviour; }
 
