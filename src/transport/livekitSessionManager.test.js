@@ -67,11 +67,13 @@ describe('LiveKitSessionManager microphone lifecycle', () => {
     manager.localTrack = track;
     manager.ownsLocalStream = false;
 
+    const room = manager.room;
     await manager.disconnect();
 
+    expect(room.localParticipant.unpublishTrack).toHaveBeenCalledWith(track, false);
+    expect(room.disconnect).toHaveBeenCalledTimes(1);
     expect(manager.room).toBeNull();
     expect(manager.localTrack).toBeNull();
-    expect(manager.room).toBeNull();
     expect(track.enabled).toBe(false);
     expect(track.stop).not.toHaveBeenCalled();
   });
