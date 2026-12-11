@@ -46,7 +46,15 @@ export function SpeakerAudioPanel({ transport, isOnFloor }) {
       } catch (err) { console.warn('Pre-warm mic error:', err); }
     }
     acquireStream();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      const stream = streamRef.current;
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        if (transport?.preWarmedStream === stream) transport.setPreWarmedStream(null);
+      }
+    };
   }, [selectedDevice, transport]);
 
   useEffect(() => {
