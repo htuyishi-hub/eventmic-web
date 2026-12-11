@@ -23,7 +23,7 @@ export function JoinPage() {
   const {
     session, queue, floor, selfState, error, preemptedMessage,
     clearPreempted, connect, raiseHand, lowerHand, urgentRequest,
-    sendLevel, clearError, announcement, uploadAvatar
+    clearError, announcement, uploadAvatar
   } = useSession();
 
   const { connectionState } = useTransport();
@@ -33,7 +33,6 @@ export function JoinPage() {
   });
 
   const [toastMessage, setToastMessage] = useState('');
-  const [micDeniedError, setMicDeniedError] = useState(false);
   const prevSelfStateRef = useRef(selfState);
   const myId = getOrCreateAttendeeId();
 
@@ -69,21 +68,10 @@ export function JoinPage() {
 
   const handleRetry = () => {
     clearError();
-    setMicDeniedError(false);
     connect({ role: 'attendee', code, name: attendeeName || 'Attendee' });
   };
 
   if (!isCodeFormatValid) return <ErrorScreen variant="INVALID_CODE" onBack={() => navigate('/')} />;
-
-  if (micDeniedError) {
-    return (
-      <ErrorScreen
-        variant="MIC_DENIED"
-        onRetry={() => { setMicDeniedError(false); lowerHand(); }}
-        onBack={() => navigate('/')}
-      />
-    );
-  }
 
   if (error) {
     return (
@@ -129,8 +117,6 @@ export function JoinPage() {
         <OnAirScreen
           session={session}
           onStopSpeaking={() => lowerHand()}
-          onMicError={() => setMicDeniedError(true)}
-          sendLevel={sendLevel}
         />
       ) : selfState === 'hand_raised' ? (
         <HandRaisedScreen
