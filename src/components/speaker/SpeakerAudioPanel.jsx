@@ -46,7 +46,15 @@ export function SpeakerAudioPanel({ transport, isOnFloor }) {
       } catch (err) { console.warn('Pre-warm mic error:', err); }
     }
     acquireStream();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      const stream = streamRef.current;
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        if (transport?.preWarmedStream === stream) transport.setPreWarmedStream(null);
+      }
+    };
   }, [selectedDevice, transport]);
 
   useEffect(() => {
@@ -111,6 +119,8 @@ export function SpeakerAudioPanel({ transport, isOnFloor }) {
   }, []);
 
   const handleDeviceChange = (e) => {
+    // Changing devices tears down the pre-warmed stream; never do that mid-turn.
+    if (isOnFloor) return;
     const val = e.target.value;
     setSelectedDevice(val);
     localStorage.setItem(INPUT_STORAGE_KEY, val);
@@ -138,6 +148,7 @@ export function SpeakerAudioPanel({ transport, isOnFloor }) {
           <select
             value={selectedDevice}
             onChange={handleDeviceChange}
+            disabled={isOnFloor}
             className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-white"
           >
             {devices.map(d => (

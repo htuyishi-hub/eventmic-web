@@ -41,17 +41,32 @@ export function attachSocketListeners(transport, socketClient, sessionManager) {
     try {
       await sessionManager.connectRoom(d.livekitUrl, d.token, transport.role);
       await sessionManager.publishMic(transport.preWarmedStream);
+
+      // Meter the exact stream being published; never open a second microphone for UI levels.
+      transport.audioMeter.start(sessionManager.localStream, (level) => {
+        transport.emit('localMicLevel', level);
+      });
+
       socketClient.send('record_latency', { grantToAudioMs: Date.now() - startMs, role: transport.role });
       transport.setSelfState('on_air');
       transport.emit('turn_granted', { ...d, grantToAudioMs: Date.now() - startMs });
-    } catch {
+    } catch (err) {
+      transport.audioMeter.stop();
+      transport.emit('localMicLevel', 0);
+      await sessionManager.disconnect();
       socketClient.send('livekit_failed', {});
       transport.setSelfState('listening');
-      transport.emit('error', { code: 'LIVEKIT_CONNECT_FAILED', message: 'Connection failed, you are still in line' });
+      const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
+      transport.emit('error', {
+        code: denied ? 'MIC_DENIED' : 'LIVEKIT_CONNECT_FAILED',
+        message: denied ? 'Microphone permission is required to speak' : 'Could not start your microphone. Please try again.'
+      });
     }
   });
 
   socketClient.on('turn_ended', async () => {
+    transport.audioMeter.stop();
+    transport.emit('localMicLevel', 0);
     await sessionManager.disconnect();
     transport.setSelfState('listening');
   });

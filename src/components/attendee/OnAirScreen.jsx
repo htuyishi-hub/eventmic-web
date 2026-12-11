@@ -3,61 +3,27 @@ import { Radio, Square, AlertTriangle } from 'lucide-react';
 import { DMRecordingWave, DMLogo } from '../brand/DMLogo.jsx';
 import { Button } from '../ui/Button.jsx';
 import { LevelMeter } from '../host/LevelMeter.jsx';
-import { AudioMeter } from '../../lib/audioMeter.js';
 import { formatDuration } from '../../lib/time.js';
+import { useTransport } from '../../context/TransportContext.jsx';
 
 export function OnAirScreen({
   session,
   onStopSpeaking,
-  onMicError,
-  sendLevel,
   capSeconds = 120,
   previewMode = false,
   overrideSpeakingSeconds,
   overrideLevel = 0.65
 }) {
+  const { transport } = useTransport();
   const [level, setLevel] = useState(overrideLevel);
   const [speakingSeconds, setSpeakingSeconds] = useState(overrideSpeakingSeconds || 0);
-
-  const streamRef = useRef(null);
-  const audioMeterRef = useRef(null);
   const wakeLockRef = useRef(null);
 
   useEffect(() => {
-    if (previewMode) return;
-    let isCancelled = false;
+    if (previewMode) return undefined;
 
-    async function initMic() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1
-          }
-        });
-
-        if (isCancelled) {
-          stream.getTracks().forEach(t => t.stop());
-          return;
-        }
-
-        streamRef.current = stream;
-        const meter = new AudioMeter();
-        audioMeterRef.current = meter;
-        meter.start(stream, (lvl) => {
-          setLevel(lvl);
-          if (sendLevel) sendLevel(lvl);
-        });
-      } catch (err) {
-        console.error('[OnAir] Mic error:', err);
-        if (onMicError) onMicError(err);
-      }
-    }
-
-    initMic();
-
+    const unsubscribe = transport.on('localMicLevel', setLevel);
+    setLevel(transport.audioMeter?.currentLevel ?? 0);
     try { navigator.vibrate?.([120, 60, 120]); } catch {}
     if ('wakeLock' in navigator) {
       navigator.wakeLock.request('screen').then(lock => { wakeLockRef.current = lock; }).catch(() => {});
@@ -69,20 +35,17 @@ export function OnAirScreen({
     }, 1000);
 
     return () => {
-      isCancelled = true;
+      unsubscribe?.();
       clearInterval(timerInterval);
-      if (audioMeterRef.current) audioMeterRef.current.stop();
-      if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
       if (wakeLockRef.current) wakeLockRef.current.release().catch(() => {});
     };
-  }, [sendLevel, onMicError]);
+  }, [transport, previewMode]);
 
   const remainingSeconds = Math.max(0, capSeconds - speakingSeconds);
   const isWarning = remainingSeconds <= 15;
 
   return (
     <div className="min-h-screen flex flex-col justify-between p-6 max-w-md mx-auto bg-background text-foreground">
-      {/* Top Status */}
       <div className="pt-4 text-center space-y-4">
         <div className="flex items-center justify-between">
           <DMLogo size={24} />
@@ -115,7 +78,6 @@ export function OnAirScreen({
           </div>
         </div>
 
-        {/* Big Pulsing Mic Avatar */}
         <div className="p-8 bg-surface border border-red-800 rounded-3xl flex flex-col items-center space-y-6 my-6">
           <div className="w-32 h-32 rounded-full bg-background border-2 border-red-600 ring-4 ring-red-600/20 flex items-center justify-center text-foreground">
             <DMRecordingWave size={72} recording />
@@ -135,7 +97,6 @@ export function OnAirScreen({
         </div>
       </div>
 
-      {/* Bottom Action Area */}
       <div className="space-y-3 pb-safe">
         <Button
           size="huge"
