@@ -20,6 +20,7 @@ export class LiveKitSessionManager {
     return new Room({
       adaptiveStream: false,
       dynacast: false,
+      stopLocalTrackOnUnpublish: false,
       audioCaptureDefaults: {
         autoGainControl: true,
         echoCancellation: true,
