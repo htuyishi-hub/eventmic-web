@@ -38,20 +38,19 @@ export class SourceChainManager {
     muteGain.gain.setValueAtTime(this.mutes[role] ? 0 : 1.0, ctx.currentTime);
 
     if (role === 'principal') {
-      // Principal chain: HighPass 80Hz -> Limiter -> muteGain -> duckGain
+      // Principal chain: HighPass -> Gate -> Limiter -> muteGain -> duckGain
       const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(80, ctx.currentTime);
-
+      const gateNode = this.createGateNode();
+      hp.type = this.highPassConfig.enabled ? 'highpass' : 'allpass';
+      hp.frequency.setValueAtTime(this.highPassConfig.hz || 80, ctx.currentTime);
       const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.setValueAtTime(-3, ctx.currentTime);
-      limiter.ratio.setValueAtTime(20, ctx.currentTime);
-
-      hp.connect(limiter);
+      limiter.threshold.setValueAtTime(this.limiterEnabled ? -3 : 0, ctx.currentTime);
+      limiter.ratio.setValueAtTime(this.limiterEnabled ? 20 : 1, ctx.currentTime);
+      hp.connect(gateNode);
+      gateNode.connect(limiter);
       limiter.connect(muteGain);
       muteGain.connect(this.duckGain);
-
-      return { inputNode: hp, analyser, muteGain, hp, limiter };
+      return { inputNode: hp, analyser, muteGain, hp, gateNode, limiter };
     }
 
     if (role === 'urgent') {
@@ -65,18 +64,17 @@ export class SourceChainManager {
 
     // Default Attendee: HighPass -> Gate -> Limiter -> muteGain -> duckGain
     const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(80, ctx.currentTime);
-
+    const gateNode = this.createGateNode();
+    hp.type = this.highPassConfig.enabled ? 'highpass' : 'allpass';
+    hp.frequency.setValueAtTime(this.highPassConfig.hz || 80, ctx.currentTime);
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.setValueAtTime(-3, ctx.currentTime);
-    limiter.ratio.setValueAtTime(20, ctx.currentTime);
-
-    hp.connect(limiter);
+    limiter.threshold.setValueAtTime(this.limiterEnabled ? -3 : 0, ctx.currentTime);
+    limiter.ratio.setValueAtTime(this.limiterEnabled ? 20 : 1, ctx.currentTime);
+    hp.connect(gateNode);
+    gateNode.connect(limiter);
     limiter.connect(muteGain);
     muteGain.connect(this.duckGain);
-
-    return { inputNode: hp, analyser, muteGain, hp, limiter };
+    return { inputNode: hp, analyser, muteGain, hp, gateNode, limiter };
   }
 
   createGateNode() {
