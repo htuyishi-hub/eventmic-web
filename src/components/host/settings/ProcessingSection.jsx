@@ -7,7 +7,12 @@ export function ProcessingSection({
   gate = { enabled: false, thresholdDb: -45, releaseMs: 150 },
   onChangeGate,
   limiterEnabled = true,
-  onChangeLimiter
+  onChangeLimiter,
+  paReferenceAecEnabled = false,
+  paReferenceAecBusy = false,
+  paReferenceAecError = '',
+  paReferenceAecStats = null,
+  onTogglePaReferenceAec
 }) {
   return (
     <div className="space-y-4">
@@ -106,6 +111,25 @@ export function ProcessingSection({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Experimental PA-reference echo cancellation */}
+      <div className="p-3 rounded-xl bg-surface border border-border space-y-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Activity size={14} className="text-accent" />
+              <span>PA-reference Echo Cancellation (AEC3)</span>
+            </div>
+            <div className="text-xs text-muted">Experimental: uses the host PA mix to cancel speaker-phone echo. Primary 48 kHz output only.</div>
+          </div>
+          <button type="button" disabled={paReferenceAecBusy} onClick={() => onTogglePaReferenceAec?.(!paReferenceAecEnabled)} className={`shrink-0 px-2.5 py-1 rounded-md text-xs font-bold transition-colors disabled:opacity-50 ${paReferenceAecEnabled ? 'bg-success text-white' : 'bg-background border border-border text-muted'}`}>
+            {paReferenceAecBusy ? 'Starting…' : paReferenceAecEnabled ? 'Active' : 'Off'}
+          </button>
+        </div>
+        {paReferenceAecStats && <div className="text-[11px] text-muted font-mono">AEC delay estimate: {paReferenceAecStats.delayMs ?? 'learning'} ms · ERLE: {paReferenceAecStats.erleDb ?? 'learning'} dB</div>}
+        {paReferenceAecError && <div role="alert" className="text-xs text-danger">{paReferenceAecError}</div>}
+        <div className="text-[11px] text-warning">Adds roughly 22 ms of processing/graph delay. Test with wired PA first. This is not a zero-feedback guarantee.</div>
       </div>
 
       {/* 3. Output Limiter */}
