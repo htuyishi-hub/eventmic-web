@@ -23,6 +23,7 @@ export function OnAirScreen({
     if (previewMode) return undefined;
 
     const unsubscribe = transport.on('localMicLevel', setLevel);
+    setLevel(transport.audioMeter.currentLevel);
     try { navigator.vibrate?.([120, 60, 120]); } catch {}
     if ('wakeLock' in navigator) {
       navigator.wakeLock.request('screen').then(lock => { wakeLockRef.current = lock; }).catch(() => {});
