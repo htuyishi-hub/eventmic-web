@@ -40,14 +40,14 @@ export class SourceChainManager {
     if (role === 'principal') {
       // Principal chain: HighPass -> Gate -> Limiter -> muteGain -> duckGain
       const hp = ctx.createBiquadFilter();
-      const gateNode = this.createGateNode();
+      const gateNode = this.gateConfig.enabled ? this.createGateNode() : null;
       hp.type = this.highPassConfig.enabled ? 'highpass' : 'allpass';
       hp.frequency.setValueAtTime(this.highPassConfig.hz || 80, ctx.currentTime);
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.setValueAtTime(this.limiterEnabled ? -3 : 0, ctx.currentTime);
       limiter.ratio.setValueAtTime(this.limiterEnabled ? 20 : 1, ctx.currentTime);
-      hp.connect(gateNode);
-      gateNode.connect(limiter);
+      if (gateNode) { hp.connect(gateNode); gateNode.connect(limiter); }
+      else hp.connect(limiter);
       limiter.connect(muteGain);
       muteGain.connect(this.duckGain);
       return { inputNode: hp, analyser, muteGain, hp, gateNode, limiter };
@@ -64,14 +64,14 @@ export class SourceChainManager {
 
     // Default Attendee: HighPass -> Gate -> Limiter -> muteGain -> duckGain
     const hp = ctx.createBiquadFilter();
-    const gateNode = this.createGateNode();
+    const gateNode = this.gateConfig.enabled ? this.createGateNode() : null;
     hp.type = this.highPassConfig.enabled ? 'highpass' : 'allpass';
     hp.frequency.setValueAtTime(this.highPassConfig.hz || 80, ctx.currentTime);
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.setValueAtTime(this.limiterEnabled ? -3 : 0, ctx.currentTime);
     limiter.ratio.setValueAtTime(this.limiterEnabled ? 20 : 1, ctx.currentTime);
-    hp.connect(gateNode);
-    gateNode.connect(limiter);
+    if (gateNode) { hp.connect(gateNode); gateNode.connect(limiter); }
+    else hp.connect(limiter);
     limiter.connect(muteGain);
     muteGain.connect(this.duckGain);
     return { inputNode: hp, analyser, muteGain, hp, gateNode, limiter };
@@ -111,7 +111,19 @@ export class SourceChainManager {
   }
 
   setGate(config) {
+    const wasEnabled = this.gateConfig.enabled;
     this.gateConfig = { ...this.gateConfig, ...config };
+    if (wasEnabled !== this.gateConfig.enabled) {
+      for (const [role, source] of Array.from(this.sources.entries())) {
+        const stream = source.stream;
+        try { source.sourceNode.disconnect(); } catch {}
+        source.aecConnection?.dispose();
+        const nodes = new Set(Object.values(source.chain || {}));
+        for (const node of nodes) { try { node?.disconnect?.(); } catch {} }
+        this.sources.delete(role);
+        this.attach(role, stream);
+      }
+    }
   }
 
   setLimiter(enabled) {
