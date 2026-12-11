@@ -14,6 +14,9 @@ export class SourceChainManager {
     this.paReferenceAec = null;
     this.onAecStats = options.onAecStats || (() => {});
     this.onAecError = options.onAecError || (() => {});
+    this.highPassConfig = options.highPass || { enabled: true, hz: 80 };
+    this.gateConfig = options.gate || { enabled: false, thresholdDb: -45, releaseMs: 150 };
+    this.limiterEnabled = options.limiterEnabled !== false;
 
     // Duck gain controls ducking of stage & attendee when urgent blip speaks
     this.duckGain = ctx.createGain();
@@ -74,6 +77,53 @@ export class SourceChainManager {
     muteGain.connect(this.duckGain);
 
     return { inputNode: hp, analyser, muteGain, hp, limiter };
+  }
+
+  createGateNode() {
+    const gate = this.ctx.createScriptProcessor(512, 1, 1);
+    let currentGain = 1;
+    gate.onaudioprocess = (event) => {
+      const input = event.inputBuffer.getChannelData(0);
+      const output = event.outputBuffer.getChannelData(0);
+      if (!this.gateConfig.enabled) {
+        output.set(input);
+        return;
+      }
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const db = 20 * Math.log10(Math.max(Math.sqrt(sum / input.length), 1e-5));
+      const target = db >= (this.gateConfig.thresholdDb ?? -45) ? 1 : 0;
+      const rate = target > currentGain ? 0.05 : 0.005;
+      for (let i = 0; i < input.length; i++) {
+        currentGain += (target - currentGain) * rate;
+        output[i] = input[i] * currentGain;
+      }
+    };
+    return gate;
+  }
+
+  setHighPass(config) {
+    this.highPassConfig = { enabled: Boolean(config.enabled), hz: Number(config.hz) || 80 };
+    for (const source of this.sources.values()) {
+      if (source.chain?.hp) {
+        source.chain.hp.type = this.highPassConfig.enabled ? 'highpass' : 'allpass';
+        source.chain.hp.frequency.setValueAtTime(this.highPassConfig.hz, this.ctx.currentTime);
+      }
+    }
+  }
+
+  setGate(config) {
+    this.gateConfig = { ...this.gateConfig, ...config };
+  }
+
+  setLimiter(enabled) {
+    this.limiterEnabled = Boolean(enabled);
+    for (const source of this.sources.values()) {
+      if (source.chain?.limiter) {
+        source.chain.limiter.threshold.setValueAtTime(this.limiterEnabled ? -3 : 0, this.ctx.currentTime);
+        source.chain.limiter.ratio.setValueAtTime(this.limiterEnabled ? 20 : 1, this.ctx.currentTime);
+      }
+    }
   }
 
   setPaReferenceAec(engine) {
