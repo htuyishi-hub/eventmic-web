@@ -24,6 +24,10 @@ export function SettingsDrawer({
   const [gateConfig, setGateConfig] = useState(audioEngine?.gateConfig || { enabled: false, thresholdDb: -45, releaseMs: 150 });
   const [limiterEnabled, setLimiterEnabled] = useState(audioEngine?.limiterEnabled ?? true);
   const [isTestingMic, setIsTestingMic] = useState(false);
+  const [aecEnabled, setAecEnabled] = useState(Boolean(audioEngine?.paReferenceAec));
+  const [aecBusy, setAecBusy] = useState(false);
+  const [aecError, setAecError] = useState('');
+  const [aecStats, setAecStats] = useState(null);
 
   useEffect(() => {
     if (isOpen && audioEngine) {
@@ -32,8 +36,34 @@ export function SettingsDrawer({
       setHighPassConfig(audioEngine.highPassConfig);
       setGateConfig(audioEngine.gateConfig);
       setLimiterEnabled(audioEngine.limiterEnabled);
+      setAecEnabled(Boolean(audioEngine.paReferenceAec));
     }
   }, [isOpen, audioEngine, activeDeviceId]);
+
+  useEffect(() => {
+    if (!audioEngine) return;
+    const offState = audioEngine.on('aec_state', (state) => setAecEnabled(Boolean(state.enabled)));
+    const offStats = audioEngine.on('aec_stats', (stats) => setAecStats(stats));
+    const offError = audioEngine.on('aec_error', (error) => setAecError(error?.message || 'AEC3 processing error'));
+    return () => { offState(); offStats(); offError(); };
+  }, [audioEngine]);
+
+  const togglePaReferenceAec = async (enabled) => {
+    if (!audioEngine || aecBusy) return;
+    setAecBusy(true);
+    setAecError('');
+    try {
+      if (enabled) await audioEngine.enablePaReferenceAec();
+      else audioEngine.disablePaReferenceAec();
+      setAecEnabled(Boolean(enabled));
+      if (!enabled) setAecStats(null);
+    } catch (error) {
+      setAecError(error?.message || 'Unable to change AEC3 state');
+      setAecEnabled(Boolean(audioEngine.paReferenceAec));
+    } finally {
+      setAecBusy(false);
+    }
+  };
 
   return (
     <Drawer isOpen={isOpen} onClose={onClose} title="Host Audio & Console Settings" width="max-w-lg">
@@ -55,6 +85,8 @@ export function SettingsDrawer({
           highPass={highPassConfig} onChangeHighPass={(hp) => { setHighPassConfig(hp); audioEngine?.setHighPass(hp); }}
           gate={gateConfig} onChangeGate={(g) => { const m = { ...gateConfig, ...g }; setGateConfig(m); audioEngine?.setGate(m); }}
           limiterEnabled={limiterEnabled} onChangeLimiter={(l) => { setLimiterEnabled(l); audioEngine?.setLimiter(l); }}
+          paReferenceAecEnabled={aecEnabled} paReferenceAecBusy={aecBusy} paReferenceAecError={aecError}
+          paReferenceAecStats={aecStats} onTogglePaReferenceAec={togglePaReferenceAec}
         />
         <hr className="border-border" />
         <TestToolsSection
