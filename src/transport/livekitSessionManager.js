@@ -73,7 +73,8 @@ export class LiveKitSessionManager {
     let ownsStream = false;
 
     try {
-      if (!stream) {
+      let track = stream?.getAudioTracks().find((item) => item.readyState !== 'ended');
+      if (!track) {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             autoGainControl: true,
@@ -83,9 +84,8 @@ export class LiveKitSessionManager {
           }
         });
         ownsStream = true;
+        track = stream.getAudioTracks().find((item) => item.readyState !== 'ended');
       }
-
-      const track = stream.getAudioTracks()[0];
       if (!track) throw new Error('No microphone audio track is available');
 
       track.enabled = true;
