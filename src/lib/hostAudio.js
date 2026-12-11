@@ -50,7 +50,14 @@ export class HostAudioEngine {
     if (this.ctx) return this.ctx;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) throw new Error('Web Audio API not supported');
-    this.ctx = new AudioCtx();
+    // Request the 48 kHz clock required by the AEC3 worklet. Browsers may
+    // reject the requested rate; retain the normal engine fallback and let
+    // enablePaReferenceAec() explain why AEC3 cannot run on that device.
+    try {
+      this.ctx = new AudioCtx({ sampleRate: 48000 });
+    } catch {
+      this.ctx = new AudioCtx();
+    }
     this.ctx.onstatechange = () => this.emit('stateChange', this.ctx.state);
     if (typeof document !== 'undefined') {
       this.chromeWorkaroundAudio = document.createElement('audio');
