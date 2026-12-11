@@ -4,12 +4,16 @@
 import { computeRmsLevel } from './audioGraph.js';
 
 export class SourceChainManager {
-  constructor(ctx, volumeGain) {
+  constructor(ctx, volumeGain, options = {}) {
     this.ctx = ctx;
     this.volumeGain = volumeGain;
     this.sources = new Map();
     this.mutes = { principal: false, attendee: false, urgent: false };
     this.isDucked = false;
+    this.referenceNode = options.referenceNode || null;
+    this.paReferenceAec = null;
+    this.onAecStats = options.onAecStats || (() => {});
+    this.onAecError = options.onAecError || (() => {});
 
     // Duck gain controls ducking of stage & attendee when urgent blip speaks
     this.duckGain = ctx.createGain();
@@ -72,10 +76,18 @@ export class SourceChainManager {
     return { inputNode: hp, analyser, muteGain, hp, limiter };
   }
 
+  setPaReferenceAec(engine) {
+    this.paReferenceAec = engine || null;
+    for (const [role, source] of Array.from(this.sources.entries())) {
+      this.attach(role, source.stream);
+    }
+  }
+
   attach(role, stream) {
     const existing = this.sources.get(role);
     if (existing?.sourceNode) {
       try { existing.sourceNode.disconnect(); } catch {}
+      existing.aecConnection?.dispose();
     }
 
     if (!stream) {
@@ -90,9 +102,19 @@ export class SourceChainManager {
 
     const sourceNode = this.ctx.createMediaStreamSource(stream);
     sourceNode.connect(chain.analyser);
-    sourceNode.connect(chain.inputNode);
+    let aecConnection = null;
+    if (this.paReferenceAec && this.referenceNode && role !== 'urgent') {
+      try {
+        aecConnection = this.paReferenceAec.attach(sourceNode, this.referenceNode, chain.inputNode, role);
+      } catch (error) {
+        this.onAecError({ role, message: error?.message || 'AEC3 could not attach; using direct microphone path' });
+        sourceNode.connect(chain.inputNode);
+      }
+    } else {
+      sourceNode.connect(chain.inputNode);
+    }
 
-    this.sources.set(role, { stream, sourceNode, chain });
+    this.sources.set(role, { stream, sourceNode, chain, aecConnection });
   }
 
   duckStage(duck, factor = 0.3) {
@@ -132,6 +154,7 @@ export class SourceChainManager {
   dispose() {
     for (const [role, s] of this.sources.entries()) {
       try { s.sourceNode.disconnect(); } catch {}
+      s.aecConnection?.dispose();
     }
     this.sources.clear();
   }
